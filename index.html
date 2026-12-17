@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<!-- ВАЖНО: этот viewport запрещает зум и делает игру на весь экран мобилки -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#0a0a1a">
+
+<!-- PWA манифест (из прошлого разговора) -->
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+
+<title>Космо-Уворот</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    overflow: hidden;           /* запрет скролла */
+    background: #0a0a1a;
+    touch-action: none;         /* запрет зума и свайпов браузера */
+    -webkit-user-select: none;
+    user-select: none;
+    font-family: Arial, sans-serif;
+  }
+  canvas {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    background: linear-gradient(180deg, #0a0a1a 0%, #1a1a3a 100%);
+  }
+  #score {
+    position: absolute;
+    top: 15px; left: 15px;
+    color: #fff;
+    font-size: 24px;
+    font-weight: bold;
+    text-shadow: 0 0 10px #00ffff;
+    pointer-events: none;
+  }
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    background: rgba(0,0,0,0.7);
+    text-align: center;
+    padding: 20px;
+  }
+  #overlay h1 { font-size: 32px; margin-bottom: 10px; color: #00ffff; }
+  #overlay p { font-size: 18px; margin-bottom: 20px; }
+  #overlay button {
+    padding: 15px 40px;
+    font-size: 20px;
+    background: #00ffff;
+    color: #000;
+    border: none;
+    border-radius: 10px;
+    font-weight: bold;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+<div id="score">Счёт: 0</div>
+
+<div id="overlay">
+  <h1 id="title">КОСМО-УВОРОТ</h1>
+  <p id="message">Води пальцем по экрану, ма бой!<br>Уворачивайся от астероидов.</p>
+  <button id="startBtn">ПОГНАЛИ</button>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const overlay = document.getElementById('overlay');
+const title = document.getElementById('title');
+const message = document.getElementById('message');
+const startBtn = document.getElementById('startBtn');
+
+let W, H;
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Игрок
+const player = {
+  x: W / 2,
+  y: H - 100,
+  r: 25,
+  targetX: W / 2
+};
+
+// Астероиды
+let asteroids = [];
+let score = 0;
+let running = false;
+let spawnTimer = 0;
+let spawnInterval = 60; // кадров между спавнами
+
+// Управление пальцем
+function handleTouch(e) {
+  e.preventDefault();
+  const touch = e.touches ? e.touches[0] : e;
+  player.targetX = touch.clientX;
+}
+canvas.addEventListener('touchmove', handleTouch, { passive: false });
+canvas.addEventListener('touchstart', handleTouch, { passive: false });
+canvas.addEventListener('mousemove', handleTouch); // для теста на компе
+
+function spawnAsteroid() {
+  asteroids.push({
+    x: Math.random() * (W - 40) + 20,
+    y: -30,
+    r: 15 + Math.random() * 20,
+    speed: 3 + Math.random() * 3 + score * 0.01
+  });
+}
+
+function vibrate(ms) {
+  if (navigator.vibrate) navigator.vibrate(ms);
+}
+
+function gameOver() {
+  running = false;
+  vibrate([100, 50, 200]);
+  title.textContent = 'ТЕБЯ РАЗНЕСЛО, БРАТАН';
+  message.innerHTML = `Счёт: <b>${score}</b><br>Попробуешь ещё раз?`;
+  startBtn.textContent = 'РЕВАНШ';
+  overlay.classList.remove('hidden');
+}
+
+function reset() {
+  asteroids = [];
+  score = 0;
+  spawnInterval = 60;
+  player.x = W / 2;
+  player.targetX = W / 2;
+  scoreEl.textContent = 'Счёт: 0';
+}
+
+function loop() {
+  ctx.clearRect(0, 0, W, H);
+
+  // Звёзды на фоне (для красоты)
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < 30; i++) {
+    const sx = (i * 137 + score) % W;
+    const sy = (i * 211 + score * 2) % H;
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+
+  if (running) {
+    // Плавное движение игрока к пальцу
+    player.x += (player.targetX - player.x) * 0.2;
+    player.y = H - 100;
+
+    // Спавн астероидов
+    spawnTimer++;
+    if (spawnTimer >= spawnInterval) {
+      spawnAsteroid();
+      spawnTimer = 0;
+      if (spawnInterval > 20) spawnInterval -= 0.5; // ускорение
+    }
+
+    // Движение и отрисовка астероидов
+    for (let i = asteroids.length - 1; i >= 0; i--) {
+      const a = asteroids[i];
+      a.y += a.speed;
+
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+      ctx.fillStyle = '#ff5555';
+      ctx.shadowColor = '#ff0000';
+      ctx.shadowBlur = 15;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      // Коллизия
+      const dx = a.x - player.x;
+      const dy = a.y - player.y;
+      const dist = Math.sqrt(dx*dx + dy*dy);
+      if (dist < a.r + player.r - 5) {
+        gameOver();
+      }
+
+      // Удаление улетевших + очки
+      if (a.y > H + 50) {
+        asteroids.splice(i, 1);
+        score++;
+        scoreEl.textContent = 'Счёт: ' + score;
+      }
+    }
+  }
+
+  // Игрок (корабль)
+  ctx.beginPath();
+  ctx.moveTo(player.x, player.y - player.r);
+  ctx.lineTo(player.x - player.r, player.y + player.r);
+  ctx.lineTo(player.x + player.r, player.y + player.r);
+  ctx.closePath();
+  ctx.fillStyle = '#00ffff';
+  ctx.shadowColor = '#00ffff';
+  ctx.shadowBlur = 20;
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  requestAnimationFrame(loop);
+}
+
+startBtn.addEventListener('click', () => {
+  reset();
+  overlay.classList.add('hidden');
+  running = true;
+});
+
+loop();
+</script>
+</body>
+</html>
